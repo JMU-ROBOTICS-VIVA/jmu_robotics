@@ -1,7 +1,7 @@
 # Copyright 2026 James Madison University
 #
 # JMU simulator robot description.
-# Uses the stock TurtleBot 4 xacro, then overrides only simulated sensor rates.
+# Uses the stock TurtleBot 4 xacro, then adjusts rates and adds a configurable RGB-only sensor.
 
 from ament_index_python.packages import get_package_share_directory
 
@@ -45,6 +45,27 @@ ARGUMENTS = [
         default_value='10.0',
         description='Simulated RGBD camera update rate in Hz',
     ),
+    DeclareLaunchArgument(
+        'hd_camera_enabled', default_value='true',
+        choices=['true', 'false'],
+        description='Enable the separate RGB-only camera',
+    ),
+    DeclareLaunchArgument(
+        'hd_camera_width', default_value='1024',
+        description='HD RGB width in pixels',
+    ),
+    DeclareLaunchArgument(
+        'hd_camera_height', default_value='576',
+        description='HD RGB height in pixels',
+    ),
+    DeclareLaunchArgument(
+        'hd_camera_rate', default_value='8.0',
+        description='HD RGB update rate in Hz',
+    ),
+    DeclareLaunchArgument(
+        'hd_camera_hfov', default_value='1.25',
+        description='HD RGB horizontal field of view in radians',
+    ),
 ]
 
 
@@ -73,7 +94,12 @@ def generate_launch_description():
         '--xacro', ' ', xacro_file, ' ',
         '--namespace', ' ', LaunchConfiguration('namespace'), ' ',
         '--lidar-rate', ' ', LaunchConfiguration('lidar_rate'), ' ',
-        '--camera-rate', ' ', LaunchConfiguration('camera_rate'),
+        '--camera-rate', ' ', LaunchConfiguration('camera_rate'), ' ',
+        '--hd-camera-enabled', ' ', LaunchConfiguration('hd_camera_enabled'), ' ',
+        '--hd-camera-width', ' ', LaunchConfiguration('hd_camera_width'), ' ',
+        '--hd-camera-height', ' ', LaunchConfiguration('hd_camera_height'), ' ',
+        '--hd-camera-rate', ' ', LaunchConfiguration('hd_camera_rate'), ' ',
+        '--hd-camera-hfov', ' ', LaunchConfiguration('hd_camera_hfov'),
     ])
 
     robot_state_publisher = Node(

@@ -251,6 +251,27 @@ def generate_launch_description():
             default_value=default_map,
             description='Map YAML file used by map mode or localization'
         ),
+        DeclareLaunchArgument(
+            'hd_camera_enabled', default_value='true',
+            choices=['true', 'false'],
+            description='Enable the separate RGB-only camera',
+        ),
+        DeclareLaunchArgument(
+            'hd_camera_width', default_value='1024',
+            description='HD RGB width in pixels',
+        ),
+        DeclareLaunchArgument(
+            'hd_camera_height', default_value='576',
+            description='HD RGB height in pixels',
+        ),
+        DeclareLaunchArgument(
+            'hd_camera_rate', default_value='8.0',
+            description='HD RGB update rate in Hz',
+        ),
+        DeclareLaunchArgument(
+            'hd_camera_hfov', default_value='1.25',
+            description='HD RGB horizontal field of view in radians',
+        ),
     ]
 
     for pose_element in ['x', 'y', 'z', 'yaw']:
@@ -319,6 +340,11 @@ def generate_launch_description():
                     'nav2': LaunchConfiguration('nav2'),
                     'rviz': LaunchConfiguration('spawn_rviz'),
                     'rviz_delay': LaunchConfiguration('rviz_delay'),
+                    'hd_camera_enabled': LaunchConfiguration('hd_camera_enabled'),
+                    'hd_camera_width': LaunchConfiguration('hd_camera_width'),
+                    'hd_camera_height': LaunchConfiguration('hd_camera_height'),
+                    'hd_camera_rate': LaunchConfiguration('hd_camera_rate'),
+                    'hd_camera_hfov': LaunchConfiguration('hd_camera_hfov'),
                     'use_sim_time': LaunchConfiguration('use_sim_time'),
                 }.items()
             )

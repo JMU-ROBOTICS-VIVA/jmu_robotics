@@ -55,6 +55,11 @@ ARGUMENTS = [
         choices=['standard', 'lite'],
         description='TurtleBot 4 model',
     ),
+    DeclareLaunchArgument(
+        'hd_camera_enabled', default_value='true',
+        choices=['true', 'false'],
+        description='Enable HD RGB camera bridge and compressed output',
+    ),
 ]
 
 
@@ -251,6 +256,58 @@ def generate_launch_description():
         ],
     )
 
+    # Separate RGB-only camera on the same optical mount. The preview and
+    # stereo topics above continue to use the original RGBD camera.
+    hd_prefix = [
+        '/world/', world,
+        '/model/', robot_name,
+        '/link/oakd_rgb_camera_frame/sensor/rgb_camera_hd/',
+    ]
+    hd_rgb = hd_prefix + ['image']
+    hd_info = hd_prefix + ['camera_info']
+    hd_camera_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='hd_camera_bridge',
+        output='screen',
+        parameters=[{'use_sim_time': use_sim_time}],
+        arguments=[
+            hd_rgb + ['@sensor_msgs/msg/Image[gz.msgs.Image'],
+            hd_info + ['@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo'],
+        ],
+        remappings=[
+            (hd_rgb, 'oakd/rgb/image_raw'),
+            (hd_info, 'oakd/rgb/camera_info'),
+        ],
+        condition=IfCondition(LaunchConfiguration('hd_camera_enabled')),
+    )
+
+    # Use the same established lazy compressed republisher pattern as preview.
+    hd_compressed_container = ComposableNodeContainer(
+        name='sim_hd_image_transport_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('hd_camera_enabled')),
+        composable_node_descriptions=[
+            ComposableNode(
+                package='image_transport',
+                plugin='image_transport::Republisher',
+                name='rgb_hd_compressed_republisher',
+                parameters=[{
+                    'use_sim_time': use_sim_time,
+                    'in_transport': 'raw',
+                    'out_transport': 'compressed',
+                }],
+                remappings=[
+                    ('in', 'oakd/rgb/image_raw'),
+                    ('out/compressed', 'oakd/rgb/image_raw/compressed'),
+                ],
+            ),
+        ],
+    )
+
     ld = LaunchDescription(ARGUMENTS)
     ld.add_action(create3_bridge)
     ld.add_action(hmi_display_msg_bridge)
@@ -260,4 +317,6 @@ def generate_launch_description():
     ld.add_action(oakd_camera_bridge)
     ld.add_action(oakd_stereo_info_bridge)
     ld.add_action(rgb_compressed_container)
+    ld.add_action(hd_camera_bridge)
+    ld.add_action(hd_compressed_container)
     return ld
