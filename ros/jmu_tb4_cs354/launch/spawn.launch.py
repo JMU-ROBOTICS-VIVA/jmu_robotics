@@ -102,8 +102,11 @@ def generate_launch_description():
         [pkg_turtlebot4_navigation, 'launch', 'localization.launch.py'])
     slam_launch = PathJoinSubstitution(
         [pkg_turtlebot4_navigation, 'launch', 'slam.launch.py'])
+    # Route Nav2 through the JMU wrapper so the scoped DDS mitigation is
+    # shared by simulated and physical navigation. Localization and SLAM
+    # continue to use the original TurtleBot4 launch files.
     nav2_launch = PathJoinSubstitution(
-        [pkg_turtlebot4_navigation, 'launch', 'nav2.launch.py'])
+        [pkg_jmu_tb4, 'launch', 'nav2.launch.py'])
 
     # Parameters
     param_file_cmd = DeclareLaunchArgument(
