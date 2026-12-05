@@ -14,6 +14,11 @@ install(
   DESTINATION share/${PROJECT_NAME}/scripts
 )
 
+install(PROGRAMS
+  scripts/save_map.sh
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 install(
   DIRECTORY launch rviz gui
   DESTINATION share/${PROJECT_NAME}
