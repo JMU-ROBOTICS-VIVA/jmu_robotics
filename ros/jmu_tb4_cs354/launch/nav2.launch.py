@@ -25,6 +25,7 @@ from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PathJ
 
 def generate_launch_description():
     upstream = get_package_share_directory('turtlebot4_navigation')
+    local = get_package_share_directory('jmu_tb4_cs354')
     disable_super_client = LaunchConfiguration('disable_super_client')
 
     return LaunchDescription([
@@ -39,7 +40,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'params_file',
-            default_value=PathJoinSubstitution([upstream, 'config', 'nav2.yaml']),
+            default_value=PathJoinSubstitution([local, 'config', 'nav2.yaml']),
             description='Nav2 parameter YAML',
         ),
         DeclareLaunchArgument(
