@@ -16,11 +16,15 @@ from launch.actions import (
     GroupAction,
     IncludeLaunchDescription,
     LogInfo,
+    SetLaunchConfiguration,
     UnsetEnvironmentVariable,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PathJoinSubstitution
+
+
+from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
@@ -61,6 +65,25 @@ def generate_launch_description():
                 UnsetEnvironmentVariable(
                     name='ROS_SUPER_CLIENT',
                     condition=IfCondition(disable_super_client),
+                ),
+                # Physical LiDAR returns can fall below odom Z=0.
+                # Preserve the simulator configuration unchanged.
+                LogInfo(
+                    msg='CS354: applying physical LiDAR height overrides (-0.25 m)',
+                    condition=UnlessCondition(LaunchConfiguration('use_sim_time')),
+                ),
+                SetLaunchConfiguration(
+                    'params_file',
+                    RewrittenYaml(
+                        source_file=LaunchConfiguration('params_file'),
+                        param_rewrites={
+                            'local_costmap.local_costmap.ros__parameters.voxel_layer.origin_z': '-0.25',
+                            'local_costmap.local_costmap.ros__parameters.voxel_layer.min_obstacle_height': '-0.25',
+                            'local_costmap.local_costmap.ros__parameters.voxel_layer.scan.min_obstacle_height': '-0.25',
+                        },
+                        convert_types=True,
+                    ),
+                    condition=UnlessCondition(LaunchConfiguration('use_sim_time')),
                 ),
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(
