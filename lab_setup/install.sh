@@ -11,6 +11,7 @@ BIN_INSTALL="${INSTALL_ROOT}/bin"
 SHELL_INSTALL="${INSTALL_ROOT}/tb4_setup.bash"
 CONFIG_INSTALL="${INSTALL_ROOT}/tb4_setup.conf"
 FASTDDS_INSTALL="${INSTALL_ROOT}/fastdds/localhost-128.xml"
+FASTDDS_WIFI_INSTALL="${INSTALL_ROOT}/fastdds/wifi.xml.in"
 GITHUB_LOGIN_INSTALL="${BIN_INSTALL}/jmu-github-login.sh"
 DIAGNOSTIC_INSTALL="${BIN_INSTALL}/ros_tb4_diagnostics.sh"
 CLEANUP_INSTALL="${BIN_INSTALL}/ros_tb4_cleanup.sh"
@@ -24,6 +25,7 @@ COURSE_REPOS="${REPO_ROOT}/ros/course_packages.repos"
 TB4_SETUP_SOURCE="${SCRIPT_DIR}/tb4_setup.bash"
 TB4_CONFIG_SOURCE="${SCRIPT_DIR}/tb4_setup.conf"
 FASTDDS_SOURCE="${SCRIPT_DIR}/fastdds/localhost-128.xml"
+FASTDDS_WIFI_SOURCE="${SCRIPT_DIR}/fastdds/wifi.xml.in"
 GITHUB_LOGIN_SOURCE="${SCRIPT_DIR}/jmu-github-login.sh"
 DIAGNOSTIC_SOURCE="${SCRIPT_DIR}/ros_tb4_diagnostics.sh"
 CLEANUP_SOURCE="${SCRIPT_DIR}/ros_tb4_cleanup.sh"
@@ -72,6 +74,18 @@ fi
 if [ ! -r "$FASTDDS_SOURCE" ]; then
     echo "ERROR: Fast DDS simulator profile not found:"
     echo "       $FASTDDS_SOURCE"
+    exit 1
+fi
+
+if [ ! -r "$FASTDDS_WIFI_SOURCE" ]; then
+    echo "ERROR: Fast DDS physical robot Wi-Fi template not found:"
+    echo "       $FASTDDS_WIFI_SOURCE"
+    exit 1
+fi
+
+if ! grep -q '@WIFI_IP@' "$FASTDDS_WIFI_SOURCE"; then
+    echo "ERROR: Fast DDS Wi-Fi template is missing the @WIFI_IP@ placeholder:"
+    echo "       $FASTDDS_WIFI_SOURCE"
     exit 1
 fi
 
@@ -127,6 +141,9 @@ echo
 echo "Fast DDS simulator profile:"
 echo "    $FASTDDS_INSTALL"
 echo
+echo "Fast DDS physical robot Wi-Fi template:"
+echo "    $FASTDDS_WIFI_INSTALL"
+echo
 echo "Course package repository list:"
 echo "    $COURSE_REPOS"
 echo
@@ -171,6 +188,16 @@ colcon \
 # Students may read the infrastructure but may not modify it.
 sudo chown -R root:root "$ROS_INSTALL"
 sudo chmod -R go-w "$ROS_INSTALL"
+
+# Install the physical-robot DDS template before the shell script that uses it.
+# Each user generates their own profile when selecting a physical robot.
+sudo install \
+    -D \
+    -o root \
+    -g root \
+    -m 0644 \
+    "$FASTDDS_WIFI_SOURCE" \
+    "$FASTDDS_WIFI_INSTALL"
 
 sudo install \
     -D \
@@ -255,6 +282,9 @@ echo "    $CONFIG_INSTALL"
 echo
 echo "Installed Fast DDS simulator profile:"
 echo "    $FASTDDS_INSTALL"
+echo
+echo "Installed Fast DDS physical robot Wi-Fi template:"
+echo "    $FASTDDS_WIFI_INSTALL"
 echo
 echo "Installed helper commands:"
 echo "    $GITHUB_LOGIN_INSTALL"

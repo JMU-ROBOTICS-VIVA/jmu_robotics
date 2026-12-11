@@ -25,6 +25,7 @@ fi
 PHYSICAL_ROS_DOMAIN_ID="${PHYSICAL_ROS_DOMAIN_ID:-42}"
 SIM_ROS_DOMAIN_ID="${SIM_ROS_DOMAIN_ID:-43}"
 SIM_FASTDDS_PROFILE="${SIM_FASTDDS_PROFILE:-${_JMU_TB4_SETUP_DIR}/fastdds/localhost-128.xml}"
+PHYSICAL_FASTDDS_TEMPLATE="${PHYSICAL_FASTDDS_TEMPLATE:-${_JMU_TB4_SETUP_DIR}/fastdds/wifi.xml.in}"
 
 # ROS environment: base -> JMU infrastructure -> student overlay
 if [ -r /opt/ros/jazzy/setup.bash ]; then
@@ -121,6 +122,74 @@ _jmu_tb4_discovery_server_for()
     printf '%s' "$result"
 }
 
+# Generate the tested physical-robot DDS profile for the current wireless
+# IPv4 address. Keep SHM and allow only Wi-Fi for UDP; never fall back to
+# unrestricted DDS if Wi-Fi is unavailable. This runs only for physical
+# selections (including ALL), never for simulation.
+_jmu_tb4_generate_wifi_profile()
+{
+    local wifi_if wifi_ip cache_dir profile temporary
+    local -a interfaces addresses
+
+    if [ ! -r "$PHYSICAL_FASTDDS_TEMPLATE" ] ||
+       ! grep -q '@WIFI_IP@' "$PHYSICAL_FASTDDS_TEMPLATE"; then
+        echo "ERROR: Missing or invalid physical Fast DDS template:" >&2
+        echo "       $PHYSICAL_FASTDDS_TEMPLATE" >&2
+        return 1
+    fi
+
+    if ! command -v nmcli >/dev/null || ! command -v ip >/dev/null; then
+        echo "ERROR: Physical robot selection requires nmcli and ip." >&2
+        return 1
+    fi
+
+    mapfile -t interfaces < <(
+        LC_ALL=C nmcli -t -f DEVICE,TYPE,STATE device status |
+        awk -F: '$2 == "wifi" && $3 == "connected" {print $1}'
+    )
+
+    if [ "${#interfaces[@]}" -ne 1 ]; then
+        echo "ERROR: Expected exactly one connected Wi-Fi adapter." >&2
+        echo "       Found ${#interfaces[@]}. Connect to the robotics Wi-Fi and try again." >&2
+        return 1
+    fi
+
+    wifi_if="${interfaces[0]}"
+
+    mapfile -t addresses < <(
+        ip -o -4 addr show dev "$wifi_if" scope global |
+        awk '{split($4,a,"/"); print a[1]}'
+    )
+
+    if [ "${#addresses[@]}" -ne 1 ]; then
+        echo "ERROR: Expected one IPv4 address on $wifi_if." >&2
+        echo "       Found ${#addresses[@]}. Check the Wi-Fi connection." >&2
+        return 1
+    fi
+
+    wifi_ip="${addresses[0]}"
+    if [[ ! "$wifi_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "ERROR: Invalid wireless IPv4 address: $wifi_ip" >&2
+        return 1
+    fi
+
+    cache_dir="$HOME/.cache/jmu_tb4"
+    mkdir -p "$cache_dir" || return 1
+    profile="$cache_dir/fastdds-wifi-${wifi_ip}.xml"
+
+    # Write atomically: several terminals may be initialized concurrently.
+    temporary=$(mktemp "$cache_dir/.fastdds-wifi.XXXXXX") || return 1
+    if ! sed "s/@WIFI_IP@/$wifi_ip/g" "$PHYSICAL_FASTDDS_TEMPLATE" > "$temporary" ||
+       ! mv -f -- "$temporary" "$profile"; then
+        rm -f -- "$temporary"
+        echo "ERROR: Could not generate the physical Fast DDS profile." >&2
+        return 1
+    fi
+
+    # Only the resulting filename goes to stdout (used in command substitution).
+    printf '%s\n' "$profile"
+}
+
 # Safe, unselected state: do not perform subnet-wide discovery.
 # Keep the physical-fleet domain as the neutral default, but do not
 # configure a discovery server until a robot is explicitly selected.
@@ -134,13 +203,14 @@ _jmu_tb4_clear()
     unset FASTRTPS_DEFAULT_PROFILES_FILE
     unset FASTDDS_DEFAULT_PROFILES_FILE
     export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    _jmu_tb4_active_selection=""
 }
 
 # Apply a selection to the CURRENT shell.
 _jmu_tb4_apply()
 {
     local selection="$1"
-    local discovery_server
+    local discovery_server wifi_profile
 
     if [[ "$selection" =~ ^[Ss]$ ]]; then
         if [ ! -r "$SIM_FASTDDS_PROFILE" ]; then
@@ -164,6 +234,7 @@ _jmu_tb4_apply()
         # Fast DDS 2.14 uses FASTRTPS_DEFAULT_PROFILES_FILE.  Clear the
         # newer variable as a precaution against a conflicting environment.
         unset FASTDDS_DEFAULT_PROFILES_FILE
+        _jmu_tb4_active_selection="S"
         return 0
     fi
 
@@ -172,15 +243,20 @@ _jmu_tb4_apply()
             return 1
         fi
 
+        if ! wifi_profile="$(_jmu_tb4_generate_wifi_profile)"; then
+            return 1
+        fi
+
         # Fleet mode intentionally has no single robot namespace.
         export ROS_DOMAIN_ID="$PHYSICAL_ROS_DOMAIN_ID"
         unset ROBOT_NAMESPACE
         unset ROS_STATIC_PEERS
-        unset FASTRTPS_DEFAULT_PROFILES_FILE
+        export FASTRTPS_DEFAULT_PROFILES_FILE="$wifi_profile"
         unset FASTDDS_DEFAULT_PROFILES_FILE
         export ROS_DISCOVERY_SERVER="$discovery_server"
         export ROS_SUPER_CLIENT=TRUE
         unset ROS_AUTOMATIC_DISCOVERY_RANGE
+        _jmu_tb4_active_selection="$selection"
         return 0
     fi
 
@@ -189,14 +265,19 @@ _jmu_tb4_apply()
             return 1
         fi
 
+        if ! wifi_profile="$(_jmu_tb4_generate_wifi_profile)"; then
+            return 1
+        fi
+
         export ROS_DOMAIN_ID="$PHYSICAL_ROS_DOMAIN_ID"
         export ROBOT_NAMESPACE="/robot${selection}"
         unset ROS_STATIC_PEERS
-        unset FASTRTPS_DEFAULT_PROFILES_FILE
+        export FASTRTPS_DEFAULT_PROFILES_FILE="$wifi_profile"
         unset FASTDDS_DEFAULT_PROFILES_FILE
         export ROS_DISCOVERY_SERVER="$discovery_server"
         export ROS_SUPER_CLIENT=TRUE
         unset ROS_AUTOMATIC_DISCOVERY_RANGE
+        _jmu_tb4_active_selection="$selection"
         return 0
     fi
 
@@ -214,8 +295,8 @@ _jmu_tb4_print_status()
     echo "  ROS domain:  ${ROS_DOMAIN_ID:-<unset>}"
     echo
 
-    if [ ! -r "$_JMU_TB4_SELECTION_FILE" ]; then
-        echo "  No robot environment has been selected."
+    if [ -z "${_jmu_tb4_active_selection:-}" ]; then
+        echo "  No robot environment is active in this terminal."
         echo
         echo "Run 'tb4-select' to select:"
         echo "  S                 Simulator ($SIM_NAMESPACE)"
@@ -229,7 +310,7 @@ _jmu_tb4_print_status()
         return 1
     fi
 
-    selection=$(<"$_JMU_TB4_SELECTION_FILE")
+    selection="$_jmu_tb4_active_selection"
 
     if [[ "$selection" =~ ^[Ss]$ ]]; then
         echo "  Mode:       Simulator"
@@ -246,6 +327,8 @@ _jmu_tb4_print_status()
         echo "  Robots:     ${PHYSICAL_ROBOTS[*]}"
         echo "  Namespace:  <none; multi-robot mode>"
         echo "  Discovery:  Fast DDS discovery servers"
+        echo "  Transport:  Wi-Fi UDP + shared memory"
+        echo "  DDS profile: ${FASTRTPS_DEFAULT_PROFILES_FILE:-<unset>}"
         if [ "${ROS_DOMAIN_ID:-}" != "$PHYSICAL_ROS_DOMAIN_ID" ]; then
             echo "  WARNING: expected physical ROS_DOMAIN_ID=$PHYSICAL_ROS_DOMAIN_ID"
         fi
@@ -257,6 +340,8 @@ _jmu_tb4_print_status()
         echo "  Host:       tb${selection}.cs.jmu.edu"
         echo "  Namespace:  $ROBOT_NAMESPACE"
         echo "  Discovery:  Fast DDS discovery server"
+        echo "  Transport:  Wi-Fi UDP + shared memory"
+        echo "  DDS profile: ${FASTRTPS_DEFAULT_PROFILES_FILE:-<unset>}"
         if [ "${ROS_DOMAIN_ID:-}" != "$PHYSICAL_ROS_DOMAIN_ID" ]; then
             echo "  WARNING: expected physical ROS_DOMAIN_ID=$PHYSICAL_ROS_DOMAIN_ID"
         fi
@@ -291,16 +376,30 @@ _jmu_tb4_commit_selection()
 {
     local selection="$1"
 
+    # Stage the saved selection before applying anything to this terminal.
+    # A disconnected Wi-Fi adapter or unreadable template must not save a
+    # failed physical selection or change the previous ROS environment.
+    local pending
+    mkdir -p "$_JMU_TB4_CONFIG_DIR" || return 1
+    pending=$(mktemp "$_JMU_TB4_CONFIG_DIR/.selection.XXXXXX") || return 1
+    if ! printf '%s\n' "$selection" > "$pending" ||
+       ! _jmu_tb4_apply "$selection"; then
+        rm -f -- "$pending"
+        return 1
+    fi
+    if ! mv -f -- "$pending" "$_JMU_TB4_SELECTION_FILE"; then
+        rm -f -- "$pending"
+        echo "ERROR: Could not save the selection; clearing this terminal's ROS settings." >&2
+        _jmu_tb4_clear
+        return 1
+    fi
+    _jmu_tb4_saved_selection="$selection"
+
     # Simulator and physical-robot modes use different ROS domains.
     # Stop any ROS CLI daemon for either domain so a later ros2 command
     # cannot reconnect to a daemon retaining stale discovery settings.
     ROS_DOMAIN_ID="$PHYSICAL_ROS_DOMAIN_ID" ros2 daemon stop >/dev/null 2>&1 || true
     ROS_DOMAIN_ID="$SIM_ROS_DOMAIN_ID" ros2 daemon stop >/dev/null 2>&1 || true
-
-    mkdir -p "$_JMU_TB4_CONFIG_DIR"
-    printf '%s\n' "$selection" > "$_JMU_TB4_SELECTION_FILE"
-
-    _jmu_tb4_apply "$selection"
 }
 
 _jmu_tb4_print_selection_confirmation()
@@ -326,6 +425,8 @@ _jmu_tb4_print_selection_confirmation()
         echo " Namespace: $ROBOT_NAMESPACE"
     fi
 
+    echo
+    echo " DDS profile: ${FASTRTPS_DEFAULT_PROFILES_FILE:-<unset>}"
     echo
     echo " New terminals will automatically use this configuration."
     echo "============================================================"
@@ -455,8 +556,7 @@ tb4-select()
 tb4-teleop()
 {
     if [ -z "${ROBOT_NAMESPACE:-}" ]; then
-        if [ "${_jmu_tb4_saved_selection:-}" = "ALL" ] || \
-           { [ -r "$_JMU_TB4_SELECTION_FILE" ] && [ "$(<"$_JMU_TB4_SELECTION_FILE")" = "ALL" ]; }; then
+        if [ "${_jmu_tb4_active_selection:-}" = "ALL" ]; then
             echo "Fleet mode is selected; teleop requires one robot."
             echo "Run 'tb4-select ROBOT_NUMBER' first."
         else
@@ -481,8 +581,7 @@ _jmu_tb4_require_single_robot()
         return 0
     fi
 
-    if [ "${_jmu_tb4_saved_selection:-}" = "ALL" ] || \
-       { [ -r "$_JMU_TB4_SELECTION_FILE" ] && [ "$(<"$_JMU_TB4_SELECTION_FILE")" = "ALL" ]; }; then
+    if [ "${_jmu_tb4_active_selection:-}" = "ALL" ]; then
         echo "Fleet mode is selected; this command requires one robot."
         echo "Run 'tb4-select ROBOT_NUMBER' or 'tb4-select S' first."
     else
